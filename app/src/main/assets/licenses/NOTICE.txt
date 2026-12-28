@@ -1,0 +1,4 @@
+FN Reader uses Kotlin standard library (JetBrains) and PdfBox-Android (Tom Roush and contributors), a port of Apache PDFBox by the Apache Software Foundation. Apache License 2.0, see Apache-2.0.txt.
+PDFBox includes Adobe font metrics and character maps with their respective notices in the resource files.
+jsoup by Jonathan Hedley and contributors is distributed under the MIT license. See jsoup.txt.
+Lora, DM Sans and Fraunces are distributed under SIL Open Font License 1.1. See the included OFL files.

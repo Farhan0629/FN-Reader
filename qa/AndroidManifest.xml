@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.fnreader.checks">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <application android:label="FN Reader check"/>
+    <instrumentation android:name=".DeviceChecks" android:targetPackage="app.fnreader.app" />
+</manifest>
