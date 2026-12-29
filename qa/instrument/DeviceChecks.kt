@@ -163,6 +163,42 @@ class DeviceChecks: Instrumentation(){
             val old=org.json.JSONArray("[2,0,20,24,150,true,true,true,0,0]")
             check(Style.read(old)==Style(mode=BOOK,size=20))
         }
+        val drawn=sample("Figures.pdf")
+        test("Book view keeps drawings, paragraphs and offsets at every text size"){
+            PdfSource(ctx,drawn).use{pdf->
+                drawn.total=pdf.total
+                val text=pdf.text(0)
+                check(text.simple && text.text.split('\n').size==3){"paragraphs: "+text.text}
+                val found=pdf.figures(0,text,false)
+                check(found.size==3){"drawings: "+found}
+                check(found.map{it.at}==listOf(text.text.indexOf("Paragraph 2"),text.text.indexOf("Paragraph 3"),text.text.length))
+                val engine=Pages(ctx,pdf,drawn)
+                for(size in intArrayOf(14,19,26,34))for(theme in intArrayOf(PAPER,NIGHT,WHITE)){
+                    val look=spec.copy(style=Style(mode=BOOK,size=size,theme=theme))
+                    var s=engine.render(look,Spot(0))
+                    var screens=0
+                    var green=0
+                    while(true){
+                        check(s.mode==BOOK && s.pos.page==0)
+                        for(box in s.boxes)check(text.text.substring(box.start,box.end).none{it.isWhitespace()})
+                        for(y in 0 until look.h step 4)for(x in 0 until look.w step 4){
+                            val c=s.bitmap.getPixel(x,y)
+                            if(android.graphics.Color.green(c)>android.graphics.Color.red(c)+40)green++
+                        }
+                        preview("figures-"+size+"-"+theme+"-"+screens,s)
+                        screens++;check(screens<30)
+                        val where=s.after?:break
+                        val next=engine.render(look,where)
+                        check(next.pos.offset>s.pos.offset){"no progress at "+next.pos}
+                        check(engine.render(look,next.before!!).pos==s.pos){"back turn at "+next.pos}
+                        check(engine.render(look,next.pos).pos==next.pos){"reopen at "+next.pos}
+                        s=next
+                    }
+                    check(green>100){"drawing missing at size "+size+" theme "+theme}
+                }
+            }
+        }
+        drawn.file(ctx).delete()
         val ep=sample("River.epub")
         test("EPUB parsing, chapter order, metadata, reflow, previous page"){
             EpubSource(ctx,ep).use{source->

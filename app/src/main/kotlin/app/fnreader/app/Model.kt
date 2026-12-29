@@ -90,7 +90,9 @@ data class Chapter(val name:String,val pos:Spot)
 data class Word(val start:Int,val end:Int,val rect:RectF)
 data class TextPage(val text:String,val words:List<Word> = emptyList(),val simple:Boolean=true,
                     val images:Map<Int,String> = emptyMap(),val headings:List<IntRange> = emptyList(),
-                    val emphasis:List<Pair<IntRange,Int>> = emptyList())
+                    val emphasis:List<Pair<IntRange,Int>> = emptyList(),
+                    // PDF only: text lines and the body column width, for placing drawings.
+                    val rows:List<TextRow> = emptyList(),val column:Float=1f)
 data class Spec(val w:Int,val h:Int,val d:Float,val style:Style)
 data class Sheet(val bitmap:Bitmap,val pos:Spot,val before:Spot?,val after:Spot?,
                  val body:TextPage,val boxes:List<Word>,val mode:Int,val area:RectF?=null,val fallback:Boolean=false,

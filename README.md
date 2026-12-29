@@ -1,4 +1,6 @@
-# FN Reader 1.4
+# FN Reader 1.4.1
+
+1.4.1 fixes three things: library and Home covers without a bookmark no longer turn dim; PDF Book view no longer runs words together or merges indented paragraphs; and PDF Book view now shows drawings between and below the text (on parchment in Night). A drawing that text wraps around is still not found. Page text keeps the same length as in 1.4, so saved positions, bookmarks and highlights need no migration.
 
 Install the signed 1.4 APK over FN Reader 1.0, 1.1, 1.2 or 1.3 and choose **Update**. Keep app data intact. This version uses the same application ID, signing identity and book records. No data migration is required.
 

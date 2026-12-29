@@ -84,6 +84,9 @@ private class Jacket(ctx:Context,val book:Entry?,val face:Typeface,cache:JacketC
         val w=width.toFloat();val h=height.toFloat()
         val img=source
         if(img!=null){
+            // The same Paint draws the faint top highlight below. A redraw must not
+            // inherit that alpha, or every cover without a ribbon turns dim.
+            pen.color=Color.WHITE
             // Preserve all cover typography, including near the top and bottom edges.
             c.drawBitmap(img,null,RectF(0f,0f,w,h),pen)
         }else{

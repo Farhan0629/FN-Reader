@@ -92,5 +92,25 @@ fun Instrumentation.checkLibrary(example:Entry){
             }catch(t:Throwable){error=t}
         }
         error?.let{throw it}
+        // Regression: a cover without a bookmark must look the same when redrawn.
+        val plain=Entry(title="Unmarked").apply{total=4}
+        try{
+            Bitmap.createBitmap(120,180,Bitmap.Config.ARGB_8888).let{img->
+                img.eraseColor(Color.WHITE)
+                plain.cover(ctx).outputStream().use{img.compress(Bitmap.CompressFormat.JPEG,95,it)}
+                img.recycle()
+            }
+            var same=false
+            runOnMainSync{
+                cache.cover(plain,View(ctx)){}
+                val root=ui.build(listOf(plain),false,384,802,true)
+                val x=ctx.dp(384);val y=ctx.dp(802)
+                root.measure(View.MeasureSpec.makeMeasureSpec(x,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(y,View.MeasureSpec.EXACTLY))
+                root.layout(0,0,x,y)
+                fun shot()=Bitmap.createBitmap(x,y,Bitmap.Config.ARGB_8888).also{root.draw(Canvas(it))}
+                same=shot().sameAs(shot())
+            }
+            check(same){"An unmarked cover changed between two draws"}
+        }finally{plain.cover(ctx).delete()}
     }finally{current.cover(ctx).delete()}
 }

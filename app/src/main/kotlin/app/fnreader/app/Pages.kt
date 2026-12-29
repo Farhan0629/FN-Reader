@@ -60,23 +60,26 @@ class Pages(private val context:Context, val src:Source,val entry:Entry) {
     private fun flow(sp:Spec,loc:Spot,body:TextPage):Sheet{
         val st=sp.style;val d=sp.d;val p=loc.page
         val margin=min((st.margin*d).roundToInt(),sp.w/4)
-        val columns=if(st.spread && sp.w>sp.h && sp.w>=620*d && sp.w>=st.size*d*29 && body.images.isEmpty())2 else 1
+        val header=(src as? PdfSource)?.header(p,body)
+        // PDF drawings are added to the screen text only. Saved offsets stay in body.text.
+        val shown=FigureText(body.text,(src as? PdfSource)?.figures(p,body,header!=null).orEmpty())
+        val columns=if(st.spread && sp.w>sp.h && sp.w>=620*d && sp.w>=st.size*d*29 && body.images.isEmpty() && shown.figures.isEmpty())2 else 1
         val gap=max(margin,(28*d).toInt())
         val w=(sp.w-2*margin-(columns-1)*gap)/columns
         val top=(if(st.footer && sp.h>sp.w)57*d else 17*d).toInt()
         val h=max(48,(sp.h-top-(if(st.footer)49 else 12)*d).toInt())
-        val header=(src as? PdfSource)?.header(p,body)
-        val ratio=if(header!=null)(src as PdfSource).bounds(p,false,0).first else 1f
+        val ratio=if(header!=null || shown.figures.isNotEmpty())(src as PdfSource).bounds(p,false,0).first else 1f
         val scale=if(header==null)0f else min(w*.9f/header.width(),
             min(84*d,h*.23f)/(header.height()*ratio))
-        val artworkHeight=if(header==null)0 else ceil(scale*header.height()*ratio).toInt()
-        val reserve=if(header!=null)artworkHeight+(12*d).toInt() else 0
+        val opening=if(header==null)null else artwork(p,Box(header.left,header.top,header.right,header.bottom),
+            scale*header.width(),scale*header.height()*ratio,st)
+        val reserve=if(opening!=null)opening.height+(12*d).toInt() else 0
         val key=p to sp
         val layout=if(key==layoutKey)lastLayout!! else {
             val paint=TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
             paint.typeface=if(st.serif)serif else sans; paint.textSize=st.size*d
             paint.color=inks[st.theme]
-            val content=SpannableString(body.text)
+            val content=SpannableString(shown.text)
             for(range in body.headings){
                 val end=min(content.length,range.last+1)
                 if(range.first>=end)continue
@@ -96,6 +99,14 @@ class Pages(private val context:Context, val src:Source,val entry:Entry) {
                     dr.setBounds(0,0,max(1,(image.width*f).toInt()),max(1,(image.height*f).toInt()))
                     content.setSpan(ImageSpan(dr,ImageSpan.ALIGN_BASELINE),at,at+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+            }
+            shown.figures.forEachIndexed{n,figure->
+                val at=shown.slots[n]
+                val image=figureArt(p,figure.box,ratio,body.column,w,h,st)
+                val dr=BitmapDrawable(context.resources,image)
+                dr.setBounds(0,0,image.width,image.height)
+                content.setSpan(ImageSpan(dr,ImageSpan.ALIGN_BASELINE),at,at+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                content.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER),at,at+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             StaticLayout.Builder.obtain(content,0,content.length,paint,w).setIncludePad(false)
                 .setLineSpacing(0f,st.spacing/127f)
@@ -117,11 +128,14 @@ class Pages(private val context:Context, val src:Source,val entry:Entry) {
             if(layout.getLineBottom(end)<=limit)end++
             first=max(first+1,end)
         }
-        val i=starts.indexOfLast{layout.getLineStart(it)<=offset}.coerceAtLeast(0)/columns*columns
+        val i=starts.indexOfLast{shown.toSource(layout.getLineStart(it))<=offset}.coerceAtLeast(0)/columns*columns
         val l0=starts[i];val l1=starts.getOrNull(i+columns)?:layout.lineCount
         fun lineSpot(line:Int):Spot{
-            val a=layout.getLineStart(line)
-            return Spot(p,a,if(a==0)0f else body.words.firstOrNull{it.end>a}?.rect?.top?:0f)
+            val start=layout.getLineStart(line)
+            val a=shown.toSource(start)
+            val figure=shown.slots.indexOf(start)
+            if(figure>=0)return Spot(p,a,shown.figures[figure].box.top)
+            return Spot(p,a,if(line==0)0f else body.words.firstOrNull{it.end>a}?.rect?.top?:0f)
         }
         val before=if(i>0)lineSpot(starts[i-columns])else letter(p,-1)
         val after=if(i+columns<starts.size)lineSpot(l1)else letter(p,1)
@@ -138,14 +152,7 @@ class Pages(private val context:Context, val src:Source,val entry:Entry) {
             }
             c.drawText(title,sp.w/2f,29*d,textPaint);textPaint.letterSpacing=0f
         }
-        if(header!=null && i==0){
-            val x=margin+w/2f-header.centerX()*scale
-            val y=top-header.top*scale*ratio
-            val area=RectF(x,y,x+scale,y+scale*ratio)
-            val clip=Rect((x+header.left*scale).toInt(),top,
-                ceil(x+header.right*scale).toInt(),top+artworkHeight)
-            shadePdf(b,area,clip,sp,p)
-        }
+        if(opening!=null && i==0)c.drawBitmap(opening,margin+(w-opening.width)/2f,top.toFloat(),null)
         val boxes=ArrayList<Word>()
         for(column in 0 until columns){
             val firstLine=starts.getOrNull(i+column)?:break
@@ -158,18 +165,62 @@ class Pages(private val context:Context, val src:Source,val entry:Entry) {
             c.translate(leftEdge.toFloat(),shift.toFloat());layout.draw(c);c.restore()
             for(line in firstLine until lastLine) {
                 val from=layout.getLineStart(line);val to=layout.getLineEnd(line)
-                for(m in token.findAll(body.text.substring(from,to))){
-                    val a=from+m.range.first;val e=from+m.range.last+1
-                    if(body.text[a]=='\uFFFC')continue
-                    val left=layout.getPrimaryHorizontal(a)
-                    val right=if(e==to)layout.getLineRight(line) else layout.getPrimaryHorizontal(e)
+                for(m in token.findAll(shown.text.substring(from,to))){
+                    val first=from+m.range.first;val past=from+m.range.last+1
+                    if(shown.text[first]=='\uFFFC')continue
+                    val left=layout.getPrimaryHorizontal(first)
+                    val right=if(past==to)layout.getLineRight(line) else layout.getPrimaryHorizontal(past)
                     val y=layout.getLineBaseline(line)+shift
-                    boxes.add(Word(a,e,RectF(leftEdge+min(left,right),y+layout.paint.ascent(),leftEdge+max(left,right),y+layout.paint.descent())))
+                    val a=shown.toSource(first)
+                    boxes.add(Word(a,a+past-first,RectF(leftEdge+min(left,right),y+layout.paint.ascent(),leftEdge+max(left,right),y+layout.paint.descent())))
                 }
             }
         }
         footer(c,sp,p)
-        return Sheet(b,lineSpot(l0),before,after,body,boxes,BOOK,end=if(l1<layout.lineCount)layout.getLineStart(l1)else body.text.length)
+        return Sheet(b,lineSpot(l0),before,after,body,boxes,BOOK,end=if(l1<layout.lineCount)shown.toSource(layout.getLineStart(l1))else body.text.length)
+    }
+    /** A drawing at its size relative to the text column, never taller than most of a screen. */
+    private fun figureArt(p:Int,box:Box,ratio:Float,column:Float,w:Int,h:Int,st:Style):Bitmap{
+        val wide=box.right-box.left;val tall=(box.bottom-box.top)*ratio
+        var width=min(w.toFloat(),w*wide/column*1.2f)
+        var height=width*tall/wide
+        // Line spacing also stretches the image line, so allow for it.
+        val most=max(h*.2f,h*.6f/max(1f,st.spacing/127f)-36*density)
+        if(height>most){width*=most/height;height=most}
+        val art=artwork(p,box,width,height,st)
+        val air=(10*density).toInt()
+        val spaced=Bitmap.createBitmap(art.width,art.height+2*air,Bitmap.Config.ARGB_8888)
+        Canvas(spaced).drawBitmap(art,0f,air.toFloat(),null)
+        art.recycle()
+        return spaced
+    }
+    /** Paper and White keep the ink on the page. Night puts it on parchment; thin dividers turn gilt. */
+    private fun artwork(p:Int,box:Box,width:Float,height:Float,st:Style):Bitmap{
+        val w=max(1,width.roundToInt());val h=max(1,height.roundToInt())
+        val ink=(src as PdfSource).picture(p,box,w,h)
+        if(st.theme==WHITE)return ink
+        if(st.theme==PAPER){
+            Canvas(ink).drawRect(0f,0f,w.toFloat(),h.toFloat(),Paint().apply{color=papers[PAPER];xfermode=PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)})
+            return ink
+        }
+        if(box.bottom-box.top<.03f){
+            val gilt=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            val tint=ColorMatrix(floatArrayOf(0f,0f,0f,0f,223f, 0f,0f,0f,0f,189f, 0f,0f,0f,0f,122f, -1.2f,-1.2f,-1.2f,0f,918f))
+            Canvas(gilt).drawBitmap(ink,0f,0f,Paint().apply{colorFilter=ColorMatrixColorFilter(tint)})
+            ink.recycle()
+            return gilt
+        }
+        val edge=(8*density).roundToInt()
+        val panel=Bitmap.createBitmap(w+2*edge,h+2*edge,Bitmap.Config.ARGB_8888)
+        val c=Canvas(panel)
+        val shape=RectF(0f,0f,panel.width.toFloat(),panel.height.toFloat())
+        val round=10*density
+        c.drawRoundRect(shape,round,round,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=papers[PAPER]})
+        c.drawBitmap(ink,edge.toFloat(),edge.toFloat(),Paint().apply{xfermode=PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)})
+        shape.inset(3*density,3*density)
+        c.drawRoundRect(shape,round*.7f,round*.7f,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=foil;style=Paint.Style.STROKE;strokeWidth=.8f*density})
+        ink.recycle()
+        return panel
     }
     fun attachText(sheet:Sheet):Sheet {
         if(sheet.area==null || sheet.boxes.isNotEmpty())return sheet

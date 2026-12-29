@@ -131,6 +131,35 @@ class PdfSource(private val ctx:Context,private val item:Entry):Source() {
         headers.put(page,result)
         return result.takeUnless{it.isEmpty}
     }
+    private val drawings=android.util.LruCache<Int,List<Figure>>(32)
+    /** Artwork between and below the text lines. Opening art above them is left to [header]. */
+    fun figures(page:Int,t:TextPage,hasHeader:Boolean):List<Figure> {
+        if(!t.simple)return emptyList()
+        drawings.get(page)?.let{return it}
+        val result=runCatching{reader.openPage(page).use { pg->
+            val w=420
+            val h=(w*pg.height.toFloat()/pg.width).roundToInt().coerceIn(100,1200)
+            val b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            val px=IntArray(w*h)
+            try{
+                b.eraseColor(Color.WHITE)
+                pg.render(b,null,Matrix().apply{setScale(w.toFloat()/pg.width,h.toFloat()/pg.height)},
+                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                b.getPixels(px,0,w,0,0,w,h)
+            }finally{b.recycle()}
+            findFigures(px,w,h,t.rows,t.text.length,!hasHeader)
+        }}.getOrDefault(emptyList())
+        drawings.put(page,result)
+        return result
+    }
+    /** One region of a source page on white, [w] by [h] pixels. */
+    fun picture(page:Int,box:Box,w:Int,h:Int):Bitmap = reader.openPage(page).use { pg->
+        val b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);b.eraseColor(Color.WHITE)
+        val sx=w/((box.right-box.left)*pg.width);val sy=h/((box.bottom-box.top)*pg.height)
+        val m=Matrix().apply{setScale(sx,sy);postTranslate(-box.left*pg.width*sx,-box.top*pg.height*sy)}
+        pg.render(b,null,m,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        b
+    }
     fun bounds(page:Int,fit:Boolean,adjust:Int):Pair<Float,RectF> = reader.openPage(page).use { pg->
         val box=if(!fit)RectF(0f,0f,1f,1f) else detect(pg).apply{
             inset(adjust/100f,adjust/100f)
@@ -151,8 +180,8 @@ class PdfSource(private val ctx:Context,private val item:Entry):Source() {
 }
 
 private class Strip(val pageIndex:Int,val pw:Float,val ph:Float):PDFTextStripper(){
-    val sb=StringBuilder()
-    val words=ArrayList<Word>()
+    private val pieces=ArrayList<Piece>()
+    private var length=0
     private var line=false
     private var para=false
     private var gaps=0
@@ -164,25 +193,26 @@ private class Strip(val pageIndex:Int,val pw:Float,val ph:Float):PDFTextStripper
     override fun writeWordSeparator(){}
     override fun writeString(s:String,positions:MutableList<TextPosition>){
         if(positions.isEmpty() || s.isBlank())return
-        if(sb.length>400000) throw IOException("Page too dense")
+        if(length>400000) throw IOException("Page too dense")
         val box=RectF(1f,1f,0f,0f)
         for(p in positions){
             val x=p.xDirAdj/pw;val y=p.yDirAdj/ph
             box.union(x,y-max(1f,p.heightDir*1.2f)/ph,x+max(.5f,p.widthDirAdj)/pw,y+p.heightDir*.32f/ph)
         }
-        val prev=words.lastOrNull()?.rect
-        if(prev!=null){
-            if(!line && box.left-prev.right>.085f && abs(box.top-prev.top)<.012f)gaps++
-            if(para || (line && (box.top-prev.bottom>prev.height()*.95f || prev.right<.62f)))sb.append('\n')
-            else if(!(line && sb.endsWith('-'))) sb.append(' ')
-        }
+        val prev=pieces.lastOrNull()?.box
+        if(prev!=null && !line && box.left-prev.right>.085f && abs(box.top-prev.top)<.012f)gaps++
+        pieces.add(Piece(s.trim(),Box(box.left,box.top,box.right,box.bottom),line,para))
         line=false;para=false
-        val start=sb.length
-        sb.append(s.trim())
-        words.add(Word(start,sb.length,box))
+        length+=s.length+1
     }
     fun result(turn:Int):TextPage {
-        val s=sb.toString()
-        return TextPage(s,words,turn==0 && gaps<3 && s.length>=18 && s.count{it.isLetterOrDigit()}>10 && s.count{it=='\uFFFD'}<=s.length/50)
+        val joined=joinPieces(pieces)
+        val s=joined.text
+        val words=joined.spans.mapIndexed{i,span->
+            val b=pieces[i].box
+            Word(span.first,span.last+1,RectF(b.left,b.top,b.right,b.bottom))
+        }
+        return TextPage(s,words,turn==0 && gaps<3 && s.length>=18 && s.count{it.isLetterOrDigit()}>10 && s.count{it=='\uFFFD'}<=s.length/50,
+            rows=joined.rows,column=joined.column)
     }
 }
