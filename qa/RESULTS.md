@@ -1,21 +1,21 @@
-# FN Reader 1.4 verification
+# FN Reader 1.8 verification
 
-The release APK contains 3,535,574 bytes. Its SHA-256 is `4ada235dc02471ab9631467226dcc8e9f95423c5fc49edd07756dbe0d12b8ffa`.
+## Signed update
 
-## Release checks
+The signed APK is 9,506,365 bytes. Its SHA-256 is `7d0bd422dd1d2e9f93fbce846f3683d2a96d388890b6043faa9d3b19b47a3b7f`. The application ID is `app.fnreader.app`, version code 9, minimum SDK 26 and target SDK 34.
 
-- Android application ID `app.fnreader.app`, version code 5, minimum API level 26. The APK signature certificate matches the 1.3 APK. The app requests no Android permissions.
-- APK v2 and v3 signatures, ZIP integrity and four-byte alignment passed. The old assets match 1.3 byte for byte. The new bundled message file matches the source and contains 400 distinct messages.
-- Kotlin host tests passed for mixed files, repeated locations, restoring a partial day, leap day and local date transitions, same-day repeat awards, gaps, personal bests, 400 different messages despite 19 streak breaks, and a run of 1,001 consecutive goal days. The page keys for an EPUB block and the PDF index were checked separately.
-- Shelf geometry checks passed 576 cases covering 0 to 5,000 book positions. This is a geometry test, not a performance benchmark.
-- The updated device instrumentation sources compiled. No production book records were used in the tests. The previous release’s test results and document previews are retained for reference.
+- Verified the v2 and v3 signatures on the signed APK, four-byte alignment and ZIP integrity. The public signing certificate matches the original 1.7 APK. No Android permissions were added.
+- Compared the manifest with 1.7, normalizing the placement of the SDK declaration. Only the version name and code changed. All 1,184 packaged assets and resources are byte-identical to the previous release.
+- Compiled the distributed build directly with Kotlin 2.1.21, Android SDK 35, D8 and the original release signer. Independently built the Gradle release and debug instrumentation APK. Compared every bundled asset in the Gradle release with the signed build, including 1,054 dictionary files.
+- Installed the supplied signed 1.7 release in an Android 9 x86_64 emulator. Loaded three synthetic library records with local sample files, a bookmark, a highlight, a partial daily goal, two previous goal days and a saved word. Opened the populated Home view in 1.7 and installed the signed 1.8 APK in place. The package manager retained the app data. After reopening, the three stored preference files compared byte for byte with the originals.
 
-## Device checklist
+## Regression checks
 
-Install over 1.3 on a test phone, confirm the library, open a PDF, leave three pages visible for more than six seconds each, reopen them and check that the count remains three. Confirm that rapid flips, search, an open toolbar, loss of focus and leaving the app do not advance progress. Finish with seven other pages, including a different book. Check the celebration, progress panel and persistence after Android restarts the app. Repeat with celebrations off, across local midnight and with EPUB sections in landscape.
+- The host tests passed for dictionary lookup, 576 shelf geometries, 400 distinct streak notes, daily credit rules and a run of 1,001 days.
+- On the signed 1.8 installation, long-pressed The Last Ferry on Home and marked it complete at page 2 of 4. The label showed 50% beside the status. Force-stopped and reopened the app, confirmed the gold seal with the bookmark ribbon, then undid completion from Library. Compared all three entries with the 1.7 records after marking and undoing. Only the completion flag changed. Saved words and reading days stayed byte-identical.
+- Three Android 14 Robolectric UI tests passed. They cover marking and undoing from Home, Library and the Night reader, independent PDF and EPUB state, search indicators, activity recreation, and an undo action on a 320 dp screen. The preview combines rendered test screens with the bundled story cover and sample records.
+- All 13 installed instrumentation groups passed on the Android 9 emulator. A separate test package used the same app DEX and assets, its own application ID and a disposable test signer. Checks covered completion compatibility, PDF rendering and pagination, EPUB navigation, saved marks, legacy settings, the shelf, sharing, streaks and offline definitions.
 
-The actual in-place update, timed interaction on physical hardware, rotation while a card is open, and full installed instrumentation suite have not been verified.
+## Limits
 
-## Android 13 view checks
-
-An offscreen Android 13 test harness loaded the signed 1.4 APK’s Views at 1.5 density using sample reading history. It rendered the daily award and day 15 milestone in their final static states. Home and Library checks passed for empty, small, portrait and landscape layouts and shelves of up to 150 entries. The harness exercised cover and tab callbacks, scrolling and sharing controls. Some small screens scroll vertically. These tests do not cover real-time animation, foreground timers or installation over an existing library.
+These tests used sample files and synthetic records. The owner's physical phone and personal books were not accessed. Software emulation was slow enough for the activity launch wait to time out even though the app subsequently displayed and worked. No phone performance measurement was made. On shorter screens, Home retains its existing scroll behavior.

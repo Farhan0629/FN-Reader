@@ -26,6 +26,8 @@ class LeafView(val reader:Reader):View(reader.host){
     private var downX=0f;private var downY=0f;private var lastX=0f;private var lastY=0f
     private var moved=false;private var multi=false;private var held=false;private var selecting=false
     private var initial:Word?=null
+    private var gesture=0
+    private var released=false
     private var anchorX=0f;private var anchorY=0f
     private var startTime=0L
     init{
@@ -69,19 +71,24 @@ class LeafView(val reader:Reader):View(reader.host){
     }
     fun resetZoom(){adjust(1f,.5f,.5f);reader.zoomChanged()}
     private val hold=Runnable{
-        if(!moved && !multi && !reader.controls && zoom.scale==1f && sheet!=null){
+        if(!moved && !multi && !reader.controls && sheet!=null){
             held=true
             val current=sheet!!
+            val id=gesture
             reader.textFor(current){s->
-                if(!held || sheet?.pos!=s.pos)return@textFor
+                if(id!=gesture || multi || moved || (!held && !released) || sheet?.pos!=s.pos || !reader.host.foreground)return@textFor
                 val w=nearest(s,downX,downY)
-                if(w==null){if(s.boxes.isEmpty())reader.host.msg("This page has no selectable text.");return@textFor}
+                if(w==null){if(s.boxes.isEmpty())reader.host.msg("No selectable text. Type a word under Search → Dictionary.");return@textFor}
                 initial=w;selection=w.start to w.end;selecting=true
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);invalidate()
+                if(released){selecting=false;reader.selectionMenu()}
             }
         }
     }
-    private fun nearest(s:Sheet,x:Float,y:Float):Word?{
+    private fun nearest(s:Sheet,touchX:Float,touchY:Float):Word?{
+        val z=zoom.scale
+        val x=if(z>1f)(touchX-width*.5f)/z+width*zoom.x else touchX
+        val y=if(z>1f)(touchY-height*.5f)/z+height*zoom.y else touchY
         val p=s.boxes.minByOrNull{w->val r=w.rect
             abs(x.coerceIn(r.left,r.right)-x)+abs(y-r.centerY())*1.8f}?:return null
         return p.takeIf{abs(it.rect.centerY()-y)<max(26*d,it.rect.height()*1.3f)}
@@ -93,6 +100,7 @@ class LeafView(val reader:Reader):View(reader.host){
         val x=e.x;val y=e.y
         when(e.actionMasked){
             MotionEvent.ACTION_DOWN->{
+                gesture++;released=false
                 resize=1f;downX=x;downY=y;lastX=x;lastY=y;startTime=e.eventTime
                 moved=false;multi=false;held=false;selecting=false;initial=null
                 postDelayed(hold,410)
@@ -122,7 +130,9 @@ class LeafView(val reader:Reader):View(reader.host){
             MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP->{
                 removeCallbacks(hold)
                 val cancel=e.actionMasked==MotionEvent.ACTION_CANCEL
-                val wasHeld=held;held=false
+                val wasHeld=held
+                released=held && !cancel && !multi && !moved && !selecting
+                held=false
                 if(selecting){
                     selecting=false
                     if(!cancel)reader.selectionMenu()else{selection=null;invalidate()}
@@ -158,6 +168,7 @@ class LeafView(val reader:Reader):View(reader.host){
     fun turning()=motion!=null || turnDir!=0
     fun clearMotion(){
         motion?.removeAllListeners();motion?.cancel();motion=null;turnDir=0;fraction=0f
+        gesture++;held=false;released=false;selecting=false
         removeCallbacks(hold);removeCallbacks(delayedTap)
     }
     fun auto(dir:Int){
@@ -189,7 +200,7 @@ class LeafView(val reader:Reader):View(reader.host){
     }
     private fun page(c:Canvas,s:Sheet,detail:Bitmap?=null){
         if(detail==null)c.drawBitmap(s.bitmap,0f,0f,img)
-        for(m in reader.book.marks)if(m.end>=0 && m.loc.page==s.pos.page)mark(c,s,m.loc.offset,m.end,0x77ffc130)
+        for(m in reader.book.marks)if(m.end>=0 && m.loc.page==s.pos.page)mark(c,s,s.body.resolve(m.loc).offset,if(m.loc.legacy)s.body.remap(m.end) else m.end,0x77ffc130)
         if(s===sheet){
             query?.let{mark(c,s,it.first,it.second,0x7774c2f3)}
             selection?.let{mark(c,s,it.first,it.second,0x887ad3a2.toInt())}

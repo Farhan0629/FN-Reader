@@ -1,10 +1,40 @@
-# FN Reader 1.4.1
+# FN Reader 1.8
 
-1.4.1 fixes three things: library and Home covers without a bookmark no longer turn dim; PDF Book view no longer runs words together or merges indented paragraphs; and PDF Book view now shows drawings between and below the text (on parchment in Night). A drawing that text wraps around is still not found. Page text keeps the same length as in 1.4, so saved positions, bookmarks and highlights need no migration.
-
-Install the signed 1.4 APK over FN Reader 1.0, 1.1, 1.2 or 1.3 and choose **Update**. Keep app data intact. This version uses the same application ID, signing identity and book records. No data migration is required.
+[Download the signed 1.8 APK](https://github.com/Farhan0629/FN-Reader/raw/refs/heads/main/releases/FN-Reader-1.8.apk) (9.51 MB). Open it on your phone and choose **Update**. If Android asks you to uninstall, cancel to protect your library. The release uses the same app ID and signing identity as 1.7. Keep your existing installation and its data. Signing credentials are held separately from this repository.
 
 A small, offline Android reader for unprotected PDF and EPUB books. Kotlin, Android Views and Canvas. Android 8.0 or higher. No account, ads, analytics, network permission or broad storage access.
+
+## Mark a book as completed
+
+Long-press a cover on **Home** or **Library** and choose **Mark as completed**. While reading, tap the centre of any page and open **Contents** for the same option. To undo it, choose **Mark as incomplete**.
+
+A green and gold check appears on the cover and in library search results. Home shows **Completed** alongside your actual reading percentage. The red ribbon still means a bookmark. Resume returns to your saved position, even if you marked a book complete before the last page.
+
+You decide when a book is finished. Reaching the last page does not change the status. Marking a book leaves its place, bookmarks, highlights, settings, recent order and streak credit alone. Existing PDF and EPUB records start unmarked. Status is stored on this device with the book and is removed with its library entry.
+
+![Home and Library completion seals, the cover menu and Night mode Contents](qa/previews/Completion-1.8.jpg)
+
+## Changes in 1.7
+
+- Long-press a word and release, then tap **Look Up**. Drag before releasing for a phrase. The English dictionary comes with the app and works in airplane mode from the first launch. Lookups use available text in PDF Book, Fit and Original, including zoomed pages, and EPUB. Scanned pages without text need manual input.
+- Tap the middle of the page and choose **Search → Dictionary · Saved words** to type a term or review words. Tap **Save word** to keep an entry across books, or **Saved ✓** to remove it. Dismiss the panel to resume reading.
+- Definitions can include similar words, examples and American pronunciation guides. **Listen** requires an installed offline English voice. **Translate** hands the term to compatible software and depends on its language packs. **Wikipedia** opens an external online search. Use either only if you want to share the term with another app.
+- The signed Android APK is about 9.52 MB. No new permissions or book migrations. Read DICTIONARY.md for coverage, limitations, local storage, source data, credits and rebuild instructions.
+
+## Changes in 1.6
+
+- Book mode preserves bold, italic and combined emphasis from PDF font names, descriptors and text matrices. It applies them to the selected reading face. Where the source mixes identifiable families, it can switch to a contrasting serif, sans or monospace face.
+- The reader uses relative font sizes, including reduced capitals, and page geometry to recognise centred titles, right-aligned lines and first-line indents. Short centred title pages get extra space above the text. The body still follows the left or justified reading preference.
+- Book mode reflows to your phone. It approximates the original typography without installing or launching fonts from the document. Use Original or Fit for exact typefaces, unsupported layouts or decorative text drawn as shapes. A scan with no usable text layer keeps its page image.
+- No new stored settings or migration. Visual breaks, margins and space between paragraphs leave the searchable text and original PDF page number intact. EPUB continues to use its own markup. The new synthetic Type.pdf fixture in the test assets can be regenerated with Python and ReportLab using `python qa/make_type.py app/src/androidTest/assets`.
+
+## Changes in 1.5
+
+- Home and Library now draw cover thumbnails at full opacity. The translucent trim and red ribbon have their own paint. A repeated redraw of the same book should preserve its colours with or without bookmarks.
+- Book mode normalizes word spacing in PDFs, including embedded tab characters, nonbreaking spaces and gaps inferred from glyph positions. It uses physical line starts and indents to join wrapped prose. Text search uses the same corrected words.
+- A PDF drawing can appear before, between or after paragraphs. Book mode looks at image placements and checks the spaces between physical lines for paths and separators. It renders the visible crop directly from the page. Night mode shows the original ink on a small parchment background. Pages with inline illustrations use one column, including landscape.
+- A page falls back to Fit when the reader detects unsupported layout, image overlap, a scan or too little reliable text. The next readable page can resume Book mode. Highly complex typography, unusual font encodings and graphics interleaved with text can still need manual Fit or Original.
+- An illustration reserves space with a neighbouring text line. It adds no placeholder to the searchable PDF text and never changes the source page number or adds a streak credit. Version 1.4 and earlier PDF locations and marks are converted when the corresponding page is read. Source files and reading-day history are unchanged.
 
 ## Reading streak
 
@@ -41,24 +71,34 @@ For linked files Android hands the chosen app the original content URI. For offl
 
 - Tap the centre to show or hide the controls. The house takes you to Home and the books icon returns to Library. Tap left or right, or drag horizontally to turn. Drag back and release to cancel a turn. Select **Style → Instant** to turn without animation.
 - **Original** preserves a full PDF page. **Fit** trims blank margins and advances down long pages with a little overlap. Adjust the trim in **Style**. In Fit, use **Auto** for a comfortable landscape width, **Full page** for the whole trimmed page or **Width** for maximum text width. Pinch in or out and release, or tap **− / +**. Each book remembers separate Fit settings for portrait and landscape. When enlarged beyond the screen, drag to pan and double-tap to reset the extra magnification.
-- **Book** lays out readable PDF prose at your preferred size. Check the source with **Original** if the reading order looks wrong. Image-only pages fall back to Fit. There is no OCR. Book view looks for centred artwork in the space above the first text on a PDF page and draws that region once, preserving the original page label and character offsets. Off-centre, very faint or overlapping graphics may be missed.
+- **Book** lays out readable PDF prose at your preferred size. Check the source with **Original** if the reading order looks wrong. Image-only pages fall back to Fit. There is no OCR. Graphics that can be separated from the text are placed in reading order. If a detail seems missing, compare it with Fit or Original.
 - **EPUB and PDF Book** support pinching the text to change its size. Tap the centre and press **A− / A+** for precise steps. Tap **Text size** or **Style** for fonts, margins, spacing, alignment, colours, brightness and page turns. Text-only sections can use two columns in wide landscape. Choose **One column** under **Landscape layout** to disable this. Picture-heavy sections and very large fonts stay in a single column.
 - EPUB chapters, search, bookmarks, highlights and progress use the book’s own section order. Resizing reflows text around a saved character position. Common headings, bold and italic emphasis are preserved.
 - Each PDF counter uses the file's one-based page position and the PDF’s own total. Covers and front matter count, so printed numbers may differ. One PDF page can span several screens without incrementing the counter. In EPUBs the counter identifies a spine section.
-- Tap the counter to jump to a page. Contents lists chapters, bookmarks and highlights. Long-press a word, drag and release to highlight a passage or copy it. Search reads available text and lists up to 100 matches. After a jump, Back returns to the previous position.
+- Tap the counter to jump to a page. Contents lists chapters, bookmarks and highlights. Long-press a word, drag and release to look up a short selection, highlight a passage or copy it. Search reads available text and lists up to 100 matches. After a jump, Back returns to the previous position.
 - Book choices, bookmarks and highlights stay in the app’s local data. Uninstalling or clearing app data removes these and any privately saved copies. Linked original files are never edited.
 
 ## Build from source
 
 Open this directory in Android Studio with JDK 17 and Android SDK 35. The Gradle wrapper downloads its tools and dependencies on first use. From a terminal run `./gradlew :app:assembleDebug` or `gradlew.bat :app:assembleDebug` on Windows. The development APK is under `app/build/outputs/apk/debug/`.
 
-The distributed APK was compiled directly using Kotlin 2.1.21, the SDK 35 platform, Android build tools 35 and D8. It carries a private signing certificate. The private transfer bundle includes the original key and credentials outside this source directory. Read ../Private-signing/README.txt. Preserve that key for updates. Never include that directory in a public source archive. Android requires matching signing keys for an in-place update. For testing alongside the distributed app, add an applicationIdSuffix to the debug build type or use a separate emulator. Keep any private book copies before uninstalling.
+The distributed APK was compiled directly using Kotlin 2.1.21, the SDK 35 platform, Android build tools 35 and D8. It carries a private signing certificate. No signing key or passwords are in this archive. For updates use the existing private release keystore, held separately by the owner. Keep it out of public source builds. Android requires matching signing keys for an in-place update. For testing alongside the distributed app, add an applicationIdSuffix to the debug build type or use a separate emulator. Keep any private book copies before uninstalling.
+
+## Completion tests
+
+Run `./gradlew :app:testDebugUnitTest` with JDK 17 to exercise completion from the shelf and the reader, including undo, activity recreation, search and a compact phone. The tests use Robolectric and synthetic records. For optional PNG previews, set `FN_TEST_PREVIEWS` to an absolute output directory. To use a custom cover in the test, set `FN_TEST_COVER` to the absolute path to a JPEG.
+
+For the signed release checks and limitations, see [1.8 verification](qa/RESULTS.md).
 
 ## Device tests
 
 The debug build and test APK must share a signing identity. Use a fresh emulator to avoid disturbing your library. Run `./gradlew :app:installDebug :app:installDebugAndroidTest`, then `adb shell am instrument -w app.fnreader.app.test/app.fnreader.checks.DeviceChecks`. The custom instrumentation runner reports PASS or FAIL lines in its stream. The `qa` directory contains the runner, an alternative manifest for direct SDK builds and a Python fixture generator. Test assets are excluded from the main application.
 
 The tests use the original sample story, a tall PDF with an image-only first page, a PDF with a vector chapter numeral plus a control page, and a two-section EPUB. The UI checks render sample libraries and invoke the cover and share buttons with local callbacks. The sharing checks exercise a temporary book in the read-only provider. No book is sent externally. The test app writes previews of the synthetic pages in its external cache when available. They check page anchoring after text resizing, backward and forward navigation, search text extraction, fallback, contents, EPUB metadata and local persistence. Manual checks should cover your phone’s file provider, gesture navigation, rotation, backgrounding, battery consumption and real-world page-turn timing.
+
+### Mixed PDF tests
+
+The additional generated fixture in app/src/androidTest/assets/Flow.pdf covers a vector separator, vector illustration, offset trailing raster, individually placed words and two columns. To regenerate that test file, run `python3 qa/make_flow.py app/src/androidTest/assets` from the project root with reportlab and Pillow available. Tests in qa/instrument cover reading, navigation, cover redraws and legacy position conversion. The release excludes test fixtures and personal books.
 
 ### Streak tests
 
@@ -88,5 +128,5 @@ This release prioritises text and standard images. Complex columns, unusual font
 
 - MainActivity coordinates file selection and reading. Widgets provides shared controls. Bookcase builds the Home and Library tabs and caches covers. Cabinet keeps the frame fixed around the scrollable shelves. ShelfGrid calculates cover and row positions. Binding draws the engraved ornament, textured panels and gilded buttons.
 - Model stores source-page anchors and book preferences. PdfSource uses Android PdfRenderer and PdfBox-Android for selectable text. EpubSource reads archive entries and parses local markup with jsoup.
-- Pages handles layout, trimming and rasterisation. LeafView draws the paper fold and handles touch. Reader manages navigation, neighbour preparation and tools.
+- PdfArt identifies figure positions, unsafe layouts and safe crop boundaries. Pages handles layout, trimming and rasterisation. LeafView draws the paper fold and handles touch. Reader manages navigation, neighbour preparation and tools.
 - Font and library licences are in app/src/main/assets/licenses. The sample title and author are fictional. The empty cabinet artwork was generated from the supplied visual reference and encoded as a local WebP. The app fills it from your imported books.

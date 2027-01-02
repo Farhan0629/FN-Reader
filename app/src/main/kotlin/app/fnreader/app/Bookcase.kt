@@ -48,9 +48,14 @@ class JacketCache(val ctx:Context,private val worker:Executor) {
 
 private class Jacket(ctx:Context,val book:Entry?,val face:Typeface,cache:JacketCache):FrameLayout(ctx){
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    // Keep the cover independent of the translucent trim and bookmark paints.
+    private val coverPaint=Paint(Paint.FILTER_BITMAP_FLAG)
     private val title=TextView(ctx)
     private var source:Bitmap?=null
     private val ribbon=book?.marks?.any{it.end<0}==true
+    private val seal=if(book?.completed==true)Paint(Paint.ANTI_ALIAS_FLAG).apply{
+        strokeCap=Paint.Cap.ROUND
+    }else null
     private val cloth=intArrayOf(0xff63262a.toInt(),0xff213b42.toInt(),0xff614226.toInt(),0xff29354b.toInt(),0xff344832.toInt())
     private val tint=cloth[((book?.title?.hashCode()?:0) and Int.MAX_VALUE)%cloth.size]
     init{
@@ -66,6 +71,27 @@ private class Jacket(ctx:Context,val book:Entry?,val face:Typeface,cache:JacketC
     }
     override fun dispatchDraw(c:Canvas){
         super.dispatchDraw(c)
+        // The smaller gilt seal sits opposite the top ribbon and uses its own paint.
+        seal?.let{p->
+            val r=min(width*.125f,18f*resources.displayMetrics.density)
+            c.save()
+            c.translate(width-r*1.32f,height-r*1.33f)
+            c.scale(r/12f,r/12f)
+            p.style=Paint.Style.FILL
+            p.color=0x69000000
+            c.drawCircle(0f,1f,12.3f,p)
+            p.color=hideGreen
+            c.drawCircle(0f,0f,12f,p)
+            p.style=Paint.Style.STROKE
+            p.strokeWidth=1.5f
+            p.color=leafGold
+            c.drawCircle(0f,0f,10.5f,p)
+            p.strokeWidth=2.4f
+            p.color=0xffffdc91.toInt()
+            c.drawLine(-4.8f,0f,-1.5f,3.4f,p)
+            c.drawLine(-1.5f,3.4f,5f,-3.7f,p)
+            c.restore()
+        }
         if(!ribbon)return
         val w=width.toFloat()
         c.save();c.scale(w/100f,w/100f);c.translate(28f,0f);c.scale(.75f,.57f)
@@ -84,11 +110,8 @@ private class Jacket(ctx:Context,val book:Entry?,val face:Typeface,cache:JacketC
         val w=width.toFloat();val h=height.toFloat()
         val img=source
         if(img!=null){
-            // The same Paint draws the faint top highlight below. A redraw must not
-            // inherit that alpha, or every cover without a ribbon turns dim.
-            pen.color=Color.WHITE
             // Preserve all cover typography, including near the top and bottom edges.
-            c.drawBitmap(img,null,RectF(0f,0f,w,h),pen)
+            c.drawBitmap(img,null,RectF(0f,0f,w,h),coverPaint)
         }else{
             pen.style=Paint.Style.FILL;pen.color=tint;c.drawRect(0f,0f,w,h,pen)
             pen.style=Paint.Style.STROKE;pen.color=foil;pen.strokeWidth=w*.008f
@@ -128,7 +151,8 @@ class Bookcase(private val ctx:Context,private val cache:JacketCache,
         }
     }
     private fun jacket(e:Entry?)=Jacket(ctx,e,serif,cache).apply{
-        contentDescription=if(e==null)"Open your first book" else e.title+", "+e.label()+(if(e.marks.any{it.end<0})", bookmarked" else "")
+        contentDescription=if(e==null)"Open your first book" else e.title+", "+e.label()+
+            (if(e.completed)", completed" else "")+(if(e.marks.any{it.end<0})", bookmarked" else "")
         touch{if(e==null)add()else open(e)}
         if(e!=null)setOnLongClickListener{manage(e);true}
     }
@@ -148,7 +172,8 @@ class Bookcase(private val ctx:Context,private val cache:JacketCache,
             val f=(e.loc.page+1f)/max(1,e.total)
             val progress=ctx.row().apply{
                 put(label(e.label(),13,vellum,normal,false),0,WRAP,1f)
-                put(label((f*100).toInt().coerceIn(0,100).toString()+"%",13,leafGold,bold),WRAP,WRAP)
+                val percent=(f*100).toInt().coerceIn(0,100).toString()+"%"
+                put(label(if(e.completed)"Completed  ·  "+percent else percent,13,leafGold,bold),WRAP,WRAP)
             }
             put(progress,top=if(wide)11 else 19)
             put(Ornament(ctx,progress=f),MATCH,12,top=3)

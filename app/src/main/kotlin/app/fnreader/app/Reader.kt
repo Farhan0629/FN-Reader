@@ -25,6 +25,12 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
     private var anchor=book.loc
     @Volatile private var generation=0
     @Volatile private var dead=false
+    private var lookup:Lookup?=null
+    private fun define(text:String=""){
+        if(dead)return
+        lookup?.close()
+        lookup=Lookup(host,night){if(!dead)immersive()}.also{it.show(text)}
+    }
     private var pending=false
     private var pendingZoom=0
     private var warned=false
@@ -117,7 +123,7 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
     fun save(){if(!dead){book.zoom=leaf.zoom;book.save(host)}}
     fun dispose(){
         if(dead)return
-        save();dead=true;generation++;ui.removeCallbacksAndMessages(null);leaf.clearMotion()
+        save();dead=true;lookup?.close();generation++;ui.removeCallbacksAndMessages(null);leaf.clearMotion()
         host.worker.execute{source.close()}
     }
     private fun load(spot:Spot,keepZoom:Boolean=false){
@@ -142,13 +148,23 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
                     return@post
                 }
                 if(!keepZoom || target.area==null)leaf.zoom=Zoom()
-                if(spot.offset<0 || spot.y<0)anchor=target.pos
+                if(spot.offset<0 || spot.y<0)anchor=target.pos else anchor=target.body.resolve(spot)
                 present(target)
                 if(leaf.zoom.scale>1f)zoomChanged()
             }
         }
     }
+    // Resolve 1.4 offsets only after this page has been extracted, on the UI thread.
+    private fun updateMarks(s:Sheet){
+        if(s.body.oldOffsets==null)return
+        for(i in book.marks.indices){
+            val m=book.marks[i]
+            if(m.loc.page==s.pos.page && m.loc.legacy)
+                book.marks[i]=m.copy(loc=s.body.resolve(m.loc),end=s.body.remap(m.end))
+        }
+    }
     private fun present(target:Sheet){
+        updateMarks(target)
         leaf.sheet=target;leaf.detail=null;leaf.selection=null;leaf.query=match;match=null
         book.loc=target.pos
         leaf.contentDescription=book.title+", "+book.label()+". Tap the centre for controls."
@@ -205,7 +221,7 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
             val result=runCatching{engine.attachText(s)}.getOrDefault(s)
             ui.post{
                 if(!dead && leaf.sheet===s){
-                    leaf.sheet=result;done(result)
+                    updateMarks(result);leaf.sheet=result;done(result)
                     prepare(1);prepare(-1)
                 }
             }
@@ -218,11 +234,15 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
         val note=book.marks.firstOrNull{it.loc.page==book.loc.page && it.end>sel.first && it.loc.offset<sel.second}
         val dialog=sheet("Selected text",night){dialog,v->
             v.put(label(excerpt.take(320),17,fg,display),top=5)
+            val term=lookupText(excerpt)
+            if(term.isNotEmpty() && term.length<=160){
+                v.put(btn("Look Up"){dialog.dismiss();define(term)},MATCH,48,top=14)
+            }
             v.put(btn(if(note==null)"Highlight" else "Remove highlight"){
                 if(note!=null)book.marks.remove(note)
                 else book.marks.add(Mark(Spot(book.loc.page,sel.first,if(s.mode==BOOK)0f else book.loc.y),excerpt.take(180),sel.second))
                 save();dialog.dismiss()
-            },MATCH,48,top=18)
+            },MATCH,48,top=6)
             v.put(label("Copy",15,fg,bold,true).apply{touch{
                 (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(ClipData.newPlainText("Text",excerpt))
                 dialog.dismiss()
@@ -478,6 +498,7 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
     private fun contents()=with(host){
         val alive=AtomicBoolean(true)
         val window=sheet("Contents",night){dlg,v->
+            v.put(completionAction(book,night){dlg.dismiss()})
             val list=row(true)
             val tabs=row()
             var requested=false
@@ -580,7 +601,15 @@ class Reader(val host:MainActivity,val book:Entry,val source:Source){
             }
             input.setOnEditorActionListener{_,_,_->begin();true}
             group.put(input,0,WRAP,1f);group.put(glyph("Search",fg){begin()},48,48)
-            v.put(group);v.put(status,top=10);v.put(hits)
+            v.put(group)
+            v.put(label("Dictionary  ·  Saved words",15,fg,bold,true).apply{
+                touch{
+                    val text=lookupText(input.text.toString())
+                    if(text.length>160)input.error="Select a shorter phrase"
+                    else {dlg.dismiss();define(text)}
+                }
+            },MATCH,46,top=4)
+            v.put(status,top=10);v.put(hits)
         }
         dialog.setOnDismissListener{task.set(false);immersive()}
     }

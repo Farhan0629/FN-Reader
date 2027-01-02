@@ -5,6 +5,9 @@ import android.graphics.*
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.*
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.*
@@ -97,69 +100,17 @@ class PdfSource(private val ctx:Context,private val item:Entry):Source() {
         crop.put(pg.index,RectF(rect))
         return rect
     }
-    // A graphic ornament or chapter numeral has no character range. Keep it
-    // outside the text stream so that existing highlights and search still line up.
-    private val headers=android.util.LruCache<Int,RectF>(64)
-    fun header(page:Int,t:TextPage):RectF? {
-        headers.get(page)?.let{return it.takeUnless{r->r.isEmpty}}
-        val first=t.words.minOfOrNull{it.rect.top}?:return null
-        if(first !in .065f.. .72f)return null
-        val result=runCatching{reader.openPage(page).use { pg->
-            val w=320
-            val h=(w*pg.height.toFloat()/pg.width).roundToInt().coerceIn(100,720)
-            val stop=(h*(first-.009f)).toInt()
-            val b=Bitmap.createBitmap(w,stop,Bitmap.Config.ARGB_8888)
-            val px=IntArray(w*stop)
-            try {
-                b.eraseColor(Color.WHITE)
-                val m=Matrix().apply{setScale(w.toFloat()/pg.width,h.toFloat()/pg.height)}
-                pg.render(b,null,m,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                b.getPixels(px,0,w,0,0,w,stop)
-            }finally{b.recycle()}
-            var l=w;var r=0;var top=stop;var bottom=0
-            for(y in 2 until stop)for(x in 10 until w-10){
-                val c=px[y*w+x]
-                if(Color.red(c)+Color.green(c)+Color.blue(c)<615){
-                    l=min(l,x);r=max(r,x);top=min(top,y);bottom=max(bottom,y)
-                }
-            }
-            if(bottom-top<max(4f,.014f*h) || r-l<3 || abs((r+l)-w)>.32f*w ||
-                bottom>=stop-1 || r-l>w*.91f) RectF()
-            else RectF(max(0,l-10)/w.toFloat(),max(0,top-8)/h.toFloat(),
-                min(w,r+11)/w.toFloat(),min(stop,bottom+9)/h.toFloat())
-        }}.getOrDefault(RectF())
-        headers.put(page,result)
-        return result.takeUnless{it.isEmpty}
-    }
-    private val drawings=android.util.LruCache<Int,List<Figure>>(32)
-    /** Artwork between and below the text lines. Opening art above them is left to [header]. */
-    fun figures(page:Int,t:TextPage,hasHeader:Boolean):List<Figure> {
-        if(!t.simple)return emptyList()
+    // Metadata only. A page is analysed once on demand, never during a full-book search.
+    private val drawings=android.util.LruCache<Int,PdfArt>(32)
+    fun artwork(page:Int,t:TextPage):PdfArt {
         drawings.get(page)?.let{return it}
-        val result=runCatching{reader.openPage(page).use { pg->
-            val w=420
-            val h=(w*pg.height.toFloat()/pg.width).roundToInt().coerceIn(100,1200)
-            val b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-            val px=IntArray(w*h)
-            try{
-                b.eraseColor(Color.WHITE)
-                pg.render(b,null,Matrix().apply{setScale(w.toFloat()/pg.width,h.toFloat()/pg.height)},
-                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                b.getPixels(px,0,w,0,0,w,h)
-            }finally{b.recycle()}
-            findFigures(px,w,h,t.rows,t.text.length,!hasHeader)
-        }}.getOrDefault(emptyList())
+        val result=try {
+            reader.openPage(page).use{pg->detectArt(pg,t.lines,t.rasters)}
+        }catch(_:Exception){PdfArt(unsafe=true)}
         drawings.put(page,result)
         return result
     }
-    /** One region of a source page on white, [w] by [h] pixels. */
-    fun picture(page:Int,box:Box,w:Int,h:Int):Bitmap = reader.openPage(page).use { pg->
-        val b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);b.eraseColor(Color.WHITE)
-        val sx=w/((box.right-box.left)*pg.width);val sy=h/((box.bottom-box.top)*pg.height)
-        val m=Matrix().apply{setScale(sx,sy);postTranslate(-box.left*pg.width*sx,-box.top*pg.height*sy)}
-        pg.render(b,null,m,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-        b
-    }
+    fun header(page:Int,t:TextPage):RectF?=artwork(page,t).items.firstOrNull{it.at==0}?.rect
     fun bounds(page:Int,fit:Boolean,adjust:Int):Pair<Float,RectF> = reader.openPage(page).use { pg->
         val box=if(!fit)RectF(0f,0f,1f,1f) else detect(pg).apply{
             inset(adjust/100f,adjust/100f)
@@ -179,40 +130,168 @@ class PdfSource(private val ctx:Context,private val item:Entry):Source() {
     override fun close(){runCatching{reader.close()};runCatching{doc?.close()};runCatching{raw?.close()}}
 }
 
+data class PdfLine(val at:Int,val rect:RectF)
+
+// PDFBox may pass a whole line, a word, or a run containing embedded tab glyphs.
+// Retain the old normalized run boundaries for migrating saved character offsets.
 private class Strip(val pageIndex:Int,val pw:Float,val ph:Float):PDFTextStripper(){
-    private val pieces=ArrayList<Piece>()
-    private var length=0
+    private val type=TypeCollector()
+    private val glyphs=ArrayList<TextPosition>()
+    private val previous=StringBuilder()
+    private val text=StringBuilder()
+    private val words=ArrayList<Word>()
+    private val lines=ArrayList<PdfLine>()
     private var line=false
     private var para=false
     private var gaps=0
+    private var rotated=false
+    private var oldBox:RectF?=null
+    private var left=1f
+    private var lastBase=-1f
     init{startPage=0;sortByPosition=true;setShouldSeparateByBeads(false)}
-    override fun processPages(pages:PDPageTree){processPage(pages.get(pageIndex))}
+    private val rasters=ArrayList<RectF>()
+    private var x0=0f
+    private var y0=0f
+    override fun processPages(pages:PDPageTree){
+        val page=pages.get(pageIndex)
+        x0=page.cropBox.lowerLeftX
+        y0=page.cropBox.lowerLeftY
+        processPage(page)
+    }
+    // Record the image bounds from the text pass, without decoding image data.
+    // This catches images beside lines, very pale art and OCR scans behind text.
+    override fun processOperator(operator:Operator, operands:MutableList<COSBase>){
+        if(rasters.size<=64 && (operator.name=="Do" || operator.name=="BI")){
+            val key=operands.firstOrNull() as? COSName
+            if(operator.name=="BI" || (key!=null && resources?.isImageXObject(key)==true)){
+                val m=graphicsState.currentTransformationMatrix
+                var l=1f;var r=0f;var top=1f;var bottom=0f
+                for(i in 0..3){
+                    val xy=m.transformPoint((i%2).toFloat(),(i/2).toFloat())
+                    val x=(xy.x-x0)/pw;val y=1f-(xy.y-y0)/ph
+                    l=min(l,x);r=max(r,x);top=min(top,y);bottom=max(bottom,y)
+                }
+                if(r-l>.004f && bottom-top>.002f)rasters.add(RectF(l,top,r,bottom))
+            }
+        }
+        super.processOperator(operator,operands)
+    }
     override fun writeLineSeparator(){line=true}
     override fun writeParagraphStart(){para=true}
     override fun writeParagraphSeparator(){para=true}
     override fun writeWordSeparator(){}
+    private fun boxOf(p:TextPosition):RectF {
+        val x=p.xDirAdj/pw;val y=p.yDirAdj/ph
+        return RectF(x,y-max(1f,p.heightDir*1.2f)/ph,x+max(.5f,p.widthDirAdj)/pw,y+p.heightDir*.32f/ph)
+    }
+    private fun space(c:Char)=c.isWhitespace()||c=='\u200b'||c=='\u0000'
+    private fun emit(token:String,box:RectF,baseline:Float){
+        if(token.isEmpty())return
+        val last=lines.lastOrNull()?.rect
+        val newLine=last==null || line || baseline-lastBase>max(last.height(),box.height())*.61f
+        if(last!=null){
+            val prev=words.last().rect
+            val dy=box.top-last.bottom
+            val indent=(box.left-min(left,last.left))*pw
+            val em=box.height()*ph
+            val paragraph=newLine && (dy>max(last.height(),box.height())*.68f ||
+                (indent>em*.68f && box.left>last.left+.008f) ||
+                (last.right<.64f && last.width()>.08f && box.left<=last.left+.015f) ||
+                (para && (dy>box.height()*.36f || indent>em*.5f || last.right<.76f)))
+            if(!newLine && box.left-prev.right>.085f)gaps++
+            if(paragraph)text.append('\n')
+            else if(newLine && (text.endsWith('-') || text.endsWith('\u00ad')))Unit
+            else text.append(' ')
+        }
+        val at=text.length
+        if(newLine){
+            lines.add(PdfLine(at,RectF(box)))
+            left=min(left,box.left)
+        }else last!!.union(box)
+        if(glyphs.size==token.length){
+            for(i in glyphs.indices)type.record(at+i,glyphs[i])
+        }else if(glyphs.isNotEmpty())type.record(at,glyphs.first(),token.length)
+        glyphs.clear()
+        text.append(token)
+        words.add(Word(at,text.length,box))
+        lastBase=baseline
+        line=false;para=false
+    }
     override fun writeString(s:String,positions:MutableList<TextPosition>){
         if(positions.isEmpty() || s.isBlank())return
-        if(length>400000) throw IOException("Page too dense")
-        val box=RectF(1f,1f,0f,0f)
+        if(previous.length>400000 || positions.size>400000)throw IOException("Page too dense")
+        val box=RectF()
         for(p in positions){
-            val x=p.xDirAdj/pw;val y=p.yDirAdj/ph
-            box.union(x,y-max(1f,p.heightDir*1.2f)/ph,x+max(.5f,p.widthDirAdj)/pw,y+p.heightDir*.32f/ph)
+            if(p.dir!=0f)rotated=true
+            box.union(boxOf(p))
         }
-        val prev=pieces.lastOrNull()?.box
-        if(prev!=null && !line && box.left-prev.right>.085f && abs(box.top-prev.top)<.012f)gaps++
-        pieces.add(Piece(s.trim(),Box(box.left,box.top,box.right,box.bottom),line,para))
-        line=false;para=false
-        length+=s.length+1
+        oldBox?.let{prev->
+            if(para || (line && (box.top-prev.bottom>prev.height()*.95f || prev.right<.62f)))previous.append('\n')
+            else if(!(line && previous.endsWith('-')))previous.append(' ')
+        }
+        previous.append(s.trim());oldBox=box
+
+        // Keep PDFBox's Unicode order for ligatures and bidi runs. Use geometry
+        // only when there is a one-to-one correspondence to the source characters.
+        val token=StringBuilder()
+        var group=RectF()
+        var base=positions.first().yDirAdj/ph
+        var prior:TextPosition?=null
+        fun flush(){
+            if(token.isEmpty())return
+            emit(token.toString(),group,base)
+            token.clear();group=RectF()
+        }
+        val aligned=positions.size==s.length && positions.indices.all{
+            val u=positions[it].unicode
+            u!=null && u.length==1 && (u[0]==s[it] || (space(u[0])&&space(s[it])))
+        }
+        if(!aligned){
+            var cursor=0
+            for(p in positions){
+                val u=p.unicode.orEmpty()
+                if(u.isNotEmpty() && s.startsWith(u,cursor))cursor+=u.length else {cursor=-1;break}
+            }
+            if(cursor==s.length){
+                for(p in positions)for(c in p.unicode)if(space(c))flush() else{
+                    glyphs.add(p);token.append(c);group=RectF(box)
+                }
+            }else for(c in s)if(space(c))flush() else{
+                glyphs.add(positions.first());token.append(c);group=RectF(box)
+            }
+            flush()
+            return
+        }
+        for(i in positions.indices){
+            val p=positions[i];val ch=s[i]
+            if(space(ch)){flush();prior=null;continue}
+            val last=prior
+            if(last!=null){
+                val dx=p.xDirAdj-last.xDirAdj-last.widthDirAdj
+                val em=max(1f,min(last.heightDir,p.heightDir))
+                val threshold=(p.widthOfSpace*.48f).coerceIn(.21f*em,.39f*em)
+                if(dx>threshold && abs(p.yDirAdj-last.yDirAdj)<em*.35f && ch !in ",.;:!?)]}")flush()
+            }
+            if(token.isEmpty())base=p.yDirAdj/ph
+            group.union(boxOf(p));glyphs.add(p);token.append(ch);prior=p
+        }
+        flush()
     }
     fun result(turn:Int):TextPage {
-        val joined=joinPieces(pieces)
-        val s=joined.text
-        val words=joined.spans.mapIndexed{i,span->
-            val b=pieces[i].box
-            Word(span.first,span.last+1,RectF(b.left,b.top,b.right,b.bottom))
+        val s=text.toString()
+        // Both streams contain identical non-space characters. Walk once to map
+        // old saved highlights/bookmarks even when a missing space was inserted.
+        val remap=IntArray(previous.length+1)
+        var j=0
+        for(i in previous.indices){
+            if(!space(previous[i]))while(j<s.length && space(s[j]))j++
+            remap[i]=j
+            if(j<s.length && (!space(previous[i]) || space(s[j])))j++
         }
-        return TextPage(s,words,turn==0 && gaps<3 && s.length>=18 && s.count{it.isLetterOrDigit()}>10 && s.count{it=='\uFFFD'}<=s.length/50,
-            rows=joined.rows,column=joined.column)
+        remap[previous.length]=s.length
+        val simple=turn==0 && !rotated && gaps<3 && rasters.size<=64 && s.length in 18..80000 &&
+            s.count{it.isLetterOrDigit()}>10 && s.count{it=='\uFFFD'||it in '\ue000'..'\uf8ff'}<=s.length/50
+        return TextPage(s,words,simple,lines=lines,oldOffsets=remap,rasters=rasters,
+            typography=if(simple)type.finish(s,lines,pw) else null)
     }
 }

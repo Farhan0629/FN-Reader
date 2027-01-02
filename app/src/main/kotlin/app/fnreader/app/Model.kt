@@ -27,10 +27,10 @@ fun pageLabel(epub:Boolean, page:Int, total:Int) =
 
 // A source page is never a screen count. Offset is a character index inside it.
 // Y is the original page fraction used when no selectable text exists.
-data class Spot(val page:Int=0, val offset:Int=0, val y:Float=0f) {
-    fun json()=JSONArray().put(page).put(offset).put(y.toDouble())
+data class Spot(val page:Int=0, val offset:Int=0, val y:Float=0f,val legacy:Boolean=false) {
+    fun json()=JSONArray().put(page).put(offset).put(y.toDouble()).put(legacy)
     companion object {
-        fun read(a:JSONArray?)=if(a==null) Spot() else Spot(a.optInt(0),a.optInt(1),a.optDouble(2,0.0).toFloat())
+        fun read(a:JSONArray?)=if(a==null) Spot() else Spot(a.optInt(0),a.optInt(1),a.optDouble(2,0.0).toFloat(),a.optBoolean(3,true))
     }
 }
 data class Style(val mode:Int=FIT,val theme:Int=PAPER,val size:Int=19,val margin:Int=24,
@@ -53,6 +53,8 @@ data class Zoom(val scale:Float=1f,val x:Float=.5f,val y:Float=.5f)
 class Entry(val id:String=UUID.randomUUID().toString(), var uri:String="", var title:String="",
             var epub:Boolean=false,var author:String="", var local:Boolean=false) {
     var total=0
+    // A reader's decision, independent of the current page, recency and streaks.
+    var completed=false
     var loc=Spot()
     var zoom=Zoom()
     var used=System.currentTimeMillis()
@@ -68,7 +70,7 @@ class Entry(val id:String=UUID.randomUUID().toString(), var uri:String="", var t
         val json=JSONObject().put("title",title).put("uri",uri).put("epub",epub).put("author",author)
             .put("local",local).put("used",used).put("total",total).put("loc",loc.json())
             .put("zoom",JSONArray().put(zoom.scale.toDouble()).put(zoom.x.toDouble()).put(zoom.y.toDouble()))
-            .put("style",style.json()).put("marks",list)
+            .put("style",style.json()).put("marks",list).put("completed",completed)
         c.getSharedPreferences("shelf",0).edit().putString(id,json.toString()).apply()
     }
     companion object {
@@ -76,10 +78,11 @@ class Entry(val id:String=UUID.randomUUID().toString(), var uri:String="", var t
             runCatching {
                 val j=JSONObject(v.toString())
                 Entry(k,j.getString("uri"),j.getString("title"),j.getBoolean("epub"),j.optString("author"),j.optBoolean("local")).apply {
-                    total=j.optInt("total");used=j.optLong("used");loc=Spot.read(j.optJSONArray("loc"));style=Style.read(j.optJSONArray("style"))
+                    completed=j.optBoolean("completed",false)
+                    total=j.optInt("total");used=j.optLong("used");loc=Spot.read(j.optJSONArray("loc")).let{if(epub)it.copy(legacy=false)else it};style=Style.read(j.optJSONArray("style"))
                     j.optJSONArray("zoom")?.let{zoom=Zoom(it.getDouble(0).toFloat(),it.getDouble(1).toFloat(),it.getDouble(2).toFloat())}
                     j.optJSONArray("marks")?.let{ a-> for(i in 0 until a.length()){
-                        val m=a.getJSONArray(i); marks.add(Mark(Spot.read(m.optJSONArray(0)),m.getString(1),m.getInt(2)))
+                        val m=a.getJSONArray(i); marks.add(Mark(Spot.read(m.optJSONArray(0)).let{if(epub)it.copy(legacy=false)else it},m.getString(1),m.getInt(2)))
                     }}
                 }
             }.getOrNull()
@@ -91,8 +94,11 @@ data class Word(val start:Int,val end:Int,val rect:RectF)
 data class TextPage(val text:String,val words:List<Word> = emptyList(),val simple:Boolean=true,
                     val images:Map<Int,String> = emptyMap(),val headings:List<IntRange> = emptyList(),
                     val emphasis:List<Pair<IntRange,Int>> = emptyList(),
-                    // PDF only: text lines and the body column width, for placing drawings.
-                    val rows:List<TextRow> = emptyList(),val column:Float=1f)
+                    val lines:List<PdfLine> = emptyList(),val oldOffsets:IntArray?=null,
+                    val rasters:List<RectF> = emptyList(),val typography:PdfType?=null) {
+    fun remap(offset:Int)=if(offset<=0 || oldOffsets==null)offset else oldOffsets.getOrElse(offset){text.length}
+    fun resolve(loc:Spot)=if(!loc.legacy || oldOffsets==null)loc else loc.copy(offset=remap(loc.offset),legacy=false)
+}
 data class Spec(val w:Int,val h:Int,val d:Float,val style:Style)
 data class Sheet(val bitmap:Bitmap,val pos:Spot,val before:Spot?,val after:Spot?,
                  val body:TextPage,val boxes:List<Word>,val mode:Int,val area:RectF?=null,val fallback:Boolean=false,

@@ -16,6 +16,14 @@ class DeviceChecks: Instrumentation(){
         fun test(name:String, action:()->Unit){
             try{action();log("PASS "+name)}catch(t:Throwable){log("FAIL "+name+" "+t.stackTraceToString().take(1500))}
         }
+        test("Offline dictionary from packaged assets"){
+            val lex=Lexicon{ctx.assets.open("lexicon/$it")}
+            check(lex.lookup("“verdict,”")!!.meanings.first().definition.contains("jury"))
+            check(lex.lookup("went")!!.word=="go")
+            check(lex.lookup("ice cream")!=null)
+            check(lex.lookup("didn’t")!!.meanings.first().part=="contraction")
+            check(lex.lookup("zzqqfnrzz")==null)
+        }
         // Only the generated test books are rendered here. Never export a user's files.
         fun preview(name:String,sheet:Sheet){
             runCatching {
@@ -50,6 +58,45 @@ class DeviceChecks: Instrumentation(){
                 val restored=Streaks(sandbox)
                 check(restored.stats()==reward && restored.visit("p9",day)==null)
                 check(restored.visit("p10",day)==null && restored.stats().streak==1)
+            }finally{ctx.deleteSharedPreferences(name)}
+        }
+        test("Manual completion round trip, previous records and independent PDF / EPUB status"){
+            val name="completion-test-"+java.util.UUID.randomUUID()
+            val sandbox=object:android.content.ContextWrapper(ctx){
+                override fun getSharedPreferences(pref:String,mode:Int)=ctx.getSharedPreferences(name,mode)
+            }
+            val prefs=sandbox.getSharedPreferences("shelf",0)
+            try{
+                val pdf=Entry(title="Harbour").apply{
+                    loc=Spot(1,92,.25f);total=17;used=101
+                    style=Style(mode=BOOK,theme=NIGHT,wideFit=42)
+                    zoom=Zoom(1.75f,.4f,.6f)
+                    marks.add(Mark(loc,"bookmark"));marks.add(Mark(loc,"passage",100))
+                    save(sandbox)
+                }
+                val epub=Entry(title="River",epub=true).apply{total=2;loc=Spot(1,27);used=102;save(sandbox)}
+                // 1.7 wrote no completion field. The last section alone must not mark a book.
+                val old=org.json.JSONObject(prefs.getString(pdf.id,null)!!)
+                old.remove("completed")
+                prefs.edit().putString(pdf.id,old.toString()).apply()
+                val initial=Entry.all(sandbox)
+                check(initial.size==2 && initial.none{it.completed})
+                val item=initial.last()
+                check(item.id==pdf.id)
+                item.completed=true;item.save(sandbox)
+                val restored=Entry.all(sandbox)
+                check(restored.first().id==epub.id && !restored.first().completed)
+                val saved=restored.last()
+                check(saved.completed && saved.label()=="PDF 2 / 17")
+                check(saved.used==pdf.used && saved.loc==pdf.loc && saved.style==pdf.style)
+                check(saved.zoom==pdf.zoom && saved.marks==pdf.marks)
+                saved.completed=false;saved.save(sandbox)
+                epub.completed=true;epub.save(sandbox)
+                val final=Entry.all(sandbox)
+                check(final.first().completed && final.first().loc==epub.loc && !final.last().completed)
+                val reverted=org.json.JSONObject(prefs.getString(pdf.id,null)!!)
+                reverted.remove("completed")
+                check(reverted.toString()==old.toString())
             }finally{ctx.deleteSharedPreferences(name)}
         }
         val spec=Spec(405,805,1f,Style())
@@ -124,6 +171,66 @@ class DeviceChecks: Instrumentation(){
             }
         }
         tall.file(ctx).delete()
+        val typeSample=sample("Type.pdf")
+        test("PDF emphasis, type scale, source alignment and unchanged anchors"){
+            try{
+                PdfSource(ctx,typeSample).use{pdf->
+                    typeSample.total=pdf.total
+                    val p=Pages(ctx,pdf,typeSample)
+                    val title=pdf.text(0).typography!!
+                    check(title.titlePage && title.blocks.all{it.placement==Placement.CENTRE})
+                    check(title.runs.any{it.style==1 && it.scale>1f})
+                    val body=pdf.text(1)
+                    val type=body.typography!!
+                    fun styleAt(word:String)=type.runs.firstOrNull{body.text.indexOf(word) in it.start until it.end}?.style?:0
+                    check(styleAt("old")==2 && styleAt("waited")==3 && styleAt("charts")==0)
+                    check(type.runs.any{it.face==Face.MONO})
+                    check(type.blocks.any{it.indent>0f} && type.blocks.last().placement==Placement.RIGHT)
+                    for(st in listOf(Style(mode=BOOK),Style(mode=BOOK,size=26,theme=NIGHT,serif=false,justify=true))){
+                        val small=Spec(355,660,1f,st)
+                        val page=p.render(small,Spot(0))
+                        check(!page.fallback)
+                        val top=page.boxes.takeWhile{it.rect.top==page.boxes.first().rect.top}
+                        check(kotlin.math.abs(top.first().rect.left+top.last().rect.right-small.w)<6f)
+                        val anchor=body.text.indexOf("daylight")
+                        val again=p.render(small,Spot(1,anchor))
+                        check(!again.fallback && again.pos.offset<=anchor && again.end>anchor)
+                    }
+                }
+            }finally{typeSample.file(ctx).delete()}
+        }
+        val mixed=sample("Flow.pdf")
+        test("Inline rule, illustration, trailing image, positioned glyphs and columns"){
+            try{
+                PdfSource(ctx,mixed).use{pdf->
+                    mixed.total=pdf.total
+                    val engine=Pages(ctx,pdf,mixed)
+                    val body=pdf.text(0)
+                    val art=pdf.artwork(0,body)
+                    check(!art.unsafe && art.items.size==2)
+                    check(art.items.map{body.text.substring(it.at).take(5)}==listOf("Below","Later"))
+                    val trailing=pdf.artwork(1,pdf.text(1))
+                    check(!trailing.unsafe && trailing.items.single().at>=pdf.text(1).text.length)
+                    check(pdf.text(2).text.contains("Careful hands turn the pages."))
+                    check(engine.render(book,Spot(3)).fallback)
+                    for(theme in listOf(PAPER,WHITE,NIGHT)){
+                        val sp=Spec(720,340,1f,Style(mode=BOOK,size=22,theme=theme))
+                        var sheet=engine.render(sp,Spot())
+                        var count=0
+                        while(sheet.after?.page==0){
+                            val next=engine.render(sp,sheet.after!!)
+                            check(next.before==sheet.pos && next.pos.offset==sheet.end && !next.fallback)
+                            sheet=next
+                            check(++count<15)
+                        }
+                        check(sheet.end==body.text.length && sheet.after?.page==1)
+                    }
+                    val old=Spot.read(org.json.JSONArray("[1,1,0.0]"))
+                    val migrated=TextPage("a b",oldOffsets=intArrayOf(0,2,3)).resolve(old)
+                    check(migrated==Spot(1,2) && Spot.read(migrated.json())==migrated)
+                }
+            }finally{mixed.file(ctx).delete()}
+        }
         val opening=sample("Opening.pdf")
         test("Chapter graphic, text offsets and PDF zoom range"){
             PdfSource(ctx,opening).use{pdf->
@@ -163,42 +270,6 @@ class DeviceChecks: Instrumentation(){
             val old=org.json.JSONArray("[2,0,20,24,150,true,true,true,0,0]")
             check(Style.read(old)==Style(mode=BOOK,size=20))
         }
-        val drawn=sample("Figures.pdf")
-        test("Book view keeps drawings, paragraphs and offsets at every text size"){
-            PdfSource(ctx,drawn).use{pdf->
-                drawn.total=pdf.total
-                val text=pdf.text(0)
-                check(text.simple && text.text.split('\n').size==3){"paragraphs: "+text.text}
-                val found=pdf.figures(0,text,false)
-                check(found.size==3){"drawings: "+found}
-                check(found.map{it.at}==listOf(text.text.indexOf("Paragraph 2"),text.text.indexOf("Paragraph 3"),text.text.length))
-                val engine=Pages(ctx,pdf,drawn)
-                for(size in intArrayOf(14,19,26,34))for(theme in intArrayOf(PAPER,NIGHT,WHITE)){
-                    val look=spec.copy(style=Style(mode=BOOK,size=size,theme=theme))
-                    var s=engine.render(look,Spot(0))
-                    var screens=0
-                    var green=0
-                    while(true){
-                        check(s.mode==BOOK && s.pos.page==0)
-                        for(box in s.boxes)check(text.text.substring(box.start,box.end).none{it.isWhitespace()})
-                        for(y in 0 until look.h step 4)for(x in 0 until look.w step 4){
-                            val c=s.bitmap.getPixel(x,y)
-                            if(android.graphics.Color.green(c)>android.graphics.Color.red(c)+40)green++
-                        }
-                        preview("figures-"+size+"-"+theme+"-"+screens,s)
-                        screens++;check(screens<30)
-                        val where=s.after?:break
-                        val next=engine.render(look,where)
-                        check(next.pos.offset>s.pos.offset){"no progress at "+next.pos}
-                        check(engine.render(look,next.before!!).pos==s.pos){"back turn at "+next.pos}
-                        check(engine.render(look,next.pos).pos==next.pos){"reopen at "+next.pos}
-                        s=next
-                    }
-                    check(green>100){"drawing missing at size "+size+" theme "+theme}
-                }
-            }
-        }
-        drawn.file(ctx).delete()
         val ep=sample("River.epub")
         test("EPUB parsing, chapter order, metadata, reflow, previous page"){
             EpubSource(ctx,ep).use{source->

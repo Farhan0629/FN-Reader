@@ -15,7 +15,7 @@ fun Instrumentation.checkLibrary(example:Entry){
     val normal=Typeface.createFromAsset(ctx.assets,"fonts/dm-sans.ttf")
     val bold=Typeface.createFromAsset(ctx.assets,"fonts/bold.ttf")
     val current=Entry(title="The Last Ferry",author="N. Sen").apply{
-        total=4;loc=Spot(1);marks.add(Mark(loc,"Saved"))
+        total=4;loc=Spot(1);marks.add(Mark(loc,"Saved"));completed=true
     }
     val shelves=listOf(current)+(1..149).map{i->Entry(title="River volume "+i,epub=i%2==1).apply{total=i+11}}
     var opened:Entry?=null
@@ -43,6 +43,12 @@ fun Instrumentation.checkLibrary(example:Entry){
         if(bottom){scroll.scrollTo(0,scroll.getChildAt(0).height);layout()}
         val snapshot=Bitmap.createBitmap(x,y,Bitmap.Config.ARGB_8888)
         root.draw(Canvas(snapshot))
+        if(library && items.size==4){
+            val again=Bitmap.createBitmap(x,y,Bitmap.Config.ARGB_8888)
+            repeat(3){root.draw(Canvas(again))}
+            check(snapshot.sameAs(again)){"Cover opacity changed on redraw"}
+            again.recycle()
+        }
         snapshot.recycle()
         val views=flat(root)
         fun control(name:String)=views.single{it.contentDescription==name}
@@ -63,6 +69,11 @@ fun Instrumentation.checkLibrary(example:Entry){
         if(!library)check(covers.size==1)
         if(items.size>100)check(covers.size<32)
         val cover=covers.single{it.contentDescription.toString().startsWith(book.title+", "+book.label())}
+        check(cover.contentDescription.contains(", completed")==book.completed)
+        if(book===current){
+            check(cover.contentDescription.contains(", bookmarked"))
+            if(!library)check(views.filterIsInstance<TextView>().any{it.text=="Completed  ·  50%"})
+        }
         check(cover.width>0 && cover.height>0)
         opened=null;managed=null
         check(cover.performClick() && opened===book)
@@ -75,14 +86,15 @@ fun Instrumentation.checkLibrary(example:Entry){
     }
     try{
         PdfSource(ctx,example).use{pdf->current.cover(ctx).outputStream().use{pdf.cover().compress(Bitmap.CompressFormat.JPEG,87,it)}}
+        current.cover(ctx).copyTo(shelves[1].cover(ctx),overwrite=true)
         runOnMainSync{
             val v=View(ctx)
-            cache.cabinet(v);cache.cover(current,v){}
+            cache.cabinet(v);cache.cover(current,v){};cache.cover(shelves[1],v){}
         }
         var error:Throwable?=null
         runOnMainSync{
             try{
-                for(n in listOf(0,1,5,10,12,15,150))render(shelves.take(n),384,802,true,n>=15)
+                for(n in listOf(0,1,4,5,10,12,15,150))render(shelves.take(n),384,802,true,n>=15)
                 render(shelves,810,355,true,true,true)
                 render(shelves,810,355,false)
                 render(emptyList(),360,720,false)
@@ -92,25 +104,5 @@ fun Instrumentation.checkLibrary(example:Entry){
             }catch(t:Throwable){error=t}
         }
         error?.let{throw it}
-        // Regression: a cover without a bookmark must look the same when redrawn.
-        val plain=Entry(title="Unmarked").apply{total=4}
-        try{
-            Bitmap.createBitmap(120,180,Bitmap.Config.ARGB_8888).let{img->
-                img.eraseColor(Color.WHITE)
-                plain.cover(ctx).outputStream().use{img.compress(Bitmap.CompressFormat.JPEG,95,it)}
-                img.recycle()
-            }
-            var same=false
-            runOnMainSync{
-                cache.cover(plain,View(ctx)){}
-                val root=ui.build(listOf(plain),false,384,802,true)
-                val x=ctx.dp(384);val y=ctx.dp(802)
-                root.measure(View.MeasureSpec.makeMeasureSpec(x,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(y,View.MeasureSpec.EXACTLY))
-                root.layout(0,0,x,y)
-                fun shot()=Bitmap.createBitmap(x,y,Bitmap.Config.ARGB_8888).also{root.draw(Canvas(it))}
-                same=shot().sameAs(shot())
-            }
-            check(same){"An unmarked cover changed between two draws"}
-        }finally{plain.cover(ctx).delete()}
-    }finally{current.cover(ctx).delete()}
+    }finally{current.cover(ctx).delete();shelves[1].cover(ctx).delete()}
 }

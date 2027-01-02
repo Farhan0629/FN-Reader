@@ -23,22 +23,6 @@ for i in range(4):
     c.showPage()
 c.save()
 
-# Drawings between indented paragraphs and below the last one, plus a thin divider.
-c=canvas.Canvas(str(out/'Figures.pdf'),pagesize=(420,680))
-def paragraph(top,number):
-    for j in range(4):
-        c.drawString(52 if j==0 else 30,top-j*16,'Paragraph %d line %d. The shepherd watched the flock.'%(number,j+1))
-def drawing(y):
-    c.saveState();c.setFillColorRGB(.05,.45,.16);c.circle(210,y,55,fill=1,stroke=0);c.restoreState()
-paragraph(640,1)
-c.saveState();c.setStrokeColorRGB(.78,.78,.78);c.setLineWidth(5);c.line(188,564,232,564);c.restoreState()
-paragraph(535,2)
-drawing(400)
-paragraph(300,3)
-drawing(150)
-c.showPage()
-c.save()
-
 # A numeral drawn as paths above selectable text, plus an otherwise identical control.
 c=canvas.Canvas(str(out/'Opening.pdf'),pagesize=(420,680))
 for page in range(2):

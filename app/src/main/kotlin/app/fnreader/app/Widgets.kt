@@ -39,6 +39,15 @@ class Glyph(ctx:Context,val kind:String,val col:Int):View(ctx){
         val d=context.resources.displayMetrics.density;c.translate(width/2f-12*d,height/2f-12*d);c.scale(d,d)
         fun l(x:Int,y:Int,a:Int,b:Int)=c.drawLine(x.toFloat(),y.toFloat(),a.toFloat(),b.toFloat(),pen)
         when(kind){
+            "Complete"->{
+                c.drawCircle(12f,12f,9f,pen)
+                l(8,12,11,15);l(11,15,16,9)
+            }
+            "Undo"->{
+                l(8,4,3,9);l(3,9,8,14);l(3,9,15,9)
+                c.drawArc(10f,9f,20f,19f,-90f,180f,false,pen)
+                l(15,19,10,19)
+            }
             "Share"->{
                 l(8,11,16,6);l(8,13,16,18)
                 c.drawCircle(5.5f,12f,2.7f,pen);c.drawCircle(18.5f,5f,2.7f,pen);c.drawCircle(18.5f,19f,2.7f,pen)

@@ -1,0 +1,10 @@
+*.apk binary
+*.zip binary
+*.jar binary
+*.pdf binary
+*.epub binary
+*.ttf binary
+*.webp binary
+*.png binary
+*.jpg binary
+gradlew text eol=lf

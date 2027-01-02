@@ -2,3 +2,5 @@ FN Reader uses Kotlin standard library (JetBrains) and PdfBox-Android (Tom Roush
 PDFBox includes Adobe font metrics and character maps with their respective notices in the resource files.
 jsoup by Jonathan Hedley and contributors is distributed under the MIT license. See jsoup.txt.
 Lora, DM Sans and Fraunces are distributed under SIL Open Font License 1.1. See the included OFL files.
+
+The offline English dictionary contains modified data from WordNet 3.0 and CMUdict. See WordNet-3.0.txt and CMUdict.txt in this folder for original notices, terms and disclaimers. The supplementary function-word definitions are included in tools/common.tsv in the source package. The simplified phonetic transcriptions are derived from CMUdict.

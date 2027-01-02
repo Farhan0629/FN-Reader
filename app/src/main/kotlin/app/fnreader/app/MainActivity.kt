@@ -20,6 +20,7 @@ class MainActivity:Activity() {
     val normal by lazy{Typeface.createFromAsset(assets,"fonts/dm-sans.ttf")}
     val display by lazy{Typeface.createFromAsset(assets,"fonts/fraunces.ttf")}
     val bold by lazy{Typeface.createFromAsset(assets,"fonts/bold.ttf")}
+    val dictionary by lazy { Lexicon { name -> assets.open("lexicon/$name") } }
     val worker=Executors.newSingleThreadExecutor()
     private val jackets by lazy{JacketCache(applicationContext,worker)}
     private val books by lazy{Entry.all(this)}
@@ -204,6 +205,7 @@ class MainActivity:Activity() {
                 val linked=existing?:old
                 if(linked!=null){
                     e.style=linked.style;e.loc=linked.loc;e.zoom=linked.zoom;e.marks.addAll(linked.marks)
+                    e.completed=linked.completed
                 }
                 e
             }
@@ -311,10 +313,27 @@ class MainActivity:Activity() {
             }
         }
     }
+    fun completionAction(e:Entry,night:Boolean=false,done:()->Unit):View{
+        val title=if(e.completed)"Mark as incomplete" else "Mark as completed"
+        return row().apply{
+            gravity=Gravity.CENTER
+            contentDescription=title
+            put(Glyph(this@MainActivity,if(e.completed)"Undo" else "Complete",if(night)leafGold else bronze),26,28)
+            put(label(title,15,if(night)vellum else forest,bold,true).apply{pad(0,12)},WRAP,WRAP,left=7)
+            minimumHeight=dp(48)
+            touch{
+                e.completed=!e.completed
+                e.save(this@MainActivity)
+                done()
+                msg(if(e.completed)"Book marked as completed" else "Book marked as incomplete")
+            }
+        }
+    }
     private fun manage(e:Entry){
         sheet(e.title){d,v->
             v.put(label(e.label()+(if(e.local)"   ·   Offline copy" else "   ·   Linked file"),14,muted))
             v.put(btn("Resume"){d.dismiss();open(e)},MATCH,48,top=19)
+            v.put(completionAction(e){d.dismiss();shelf()},top=5)
             v.put(small("Share book"){d.dismiss();share(e)},MATCH,48,top=5)
             v.put(small("Remove from library"){d.dismiss()
                 val detail=if(e.local)"This removes the private copy, saved position and marks. The source file stays untouched."
@@ -358,7 +377,16 @@ class MainActivity:Activity() {
                     var remaining=32
                     while(remaining-- > 0 && hits.hasNext()){
                         val e=hits.next()
-                        results.put(label(e.title,17,forest,display).apply{pad(3,14);touch{d.dismiss();open(e)}})
+                        val item=row().apply{
+                            pad(3,14)
+                            put(label(e.title,17,forest,this@MainActivity.display),0,WRAP,1f)
+                            if(e.completed)put(Glyph(this@MainActivity,"Complete",bronze).apply{
+                                contentDescription="Completed"
+                            },26,26,left=6)
+                            touch{d.dismiss();open(e)}
+                            setOnLongClickListener{d.dismiss();manage(e);true}
+                        }
+                        results.put(item)
                     }
                     if(hits.hasNext()){
                         results.put(small("Show more"){
